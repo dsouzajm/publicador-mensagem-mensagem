@@ -1,0 +1,69 @@
+version: '3.8'
+
+services:
+  # Serviço Zookeeper, essencial para o Kafka
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.5.3
+    container_name: zookeeper
+    networks:
+      - app-network # Adiciona o serviço à nossa rede
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+
+  # Serviço Kafka Broker
+  kafka:
+    image: confluentinc/cp-kafka:7.5.3
+    container_name: kafka
+    networks:
+      - app-network # Adiciona o serviço à nossa rede
+    depends_on:
+      - zookeeper
+    ports:
+      # Expõe a porta 9092 para que a sua máquina local (IDE) possa ligar-se ao Kafka
+      - "9092:9092"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: 'zookeeper:2181'
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_INTERNAL:PLAINTEXT
+      # Configuração crucial:
+      # - PLAINTEXT://localhost:9092 -> Para ligações externas (da sua máquina)
+      # - PLAINTEXT_INTERNAL://kafka:29092 -> Para ligações internas (de outros contentores)
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9092,PLAINTEXT_INTERNAL://kafka:29092
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+
+  # Serviço da sua aplicação Java
+  app1:
+    container_name: minha-app-java
+    build:
+      context: . # Path to the app's Dockerfile
+      dockerfile: app/Dockerfile # Specify the Dockerfile if it's not named 'Dockerfile'
+      # Descomente a linha abaixo se o seu Dockerfile não estiver na raiz ou tiver outro nome
+      # dockerfile: app/Dockerfile
+    restart: on-failure
+    networks:
+      - app-network # Adiciona o serviço à nossa rede
+    ports:
+      # Mapeia a porta da aplicação para a sua máquina
+      - "8080:8080"
+      # Mapeia a porta de debug remoto
+      - "5005:5005"
+    depends_on:
+      - kafka # Garante que a aplicação só arranca depois do Kafka
+    environment:
+      # Configura a aplicação para se ligar ao Kafka usando a rede interna do Docker
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      # Configuração para ativar o debug remoto
+      _JAVA_OPTIONS: "-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:5005"
+    deploy:
+      resources:
+        limits:
+          cpus: '0.75'
+          memory: '1.5GB'
+
+# Define a rede que será partilhada por todos os serviços
+networks:
+  app-network:
+    driver: bridge
